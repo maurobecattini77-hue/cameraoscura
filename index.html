@@ -94,6 +94,23 @@ const COP = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUEBAQEAwUE
   a.querySelectorAll("img").forEach(im => { im.src = COP; }); })();
 function leggi(k, d){ try { const v = localStorage.getItem(k); return v === null ? d : v; } catch(e){ return d; } }
 function scrivi(k, v){ try { localStorage.setItem(k, v); } catch(e){} }
+// se la preparazione delle pagine si ferma, sulla schermata di attesa si scrive il motivo e un tocco fa ripartire
+let passoAttesa = Date.now(), guastoMostrato = false;
+function mostraGuasto(motivo){
+  const a = document.getElementById("attesa"), t = document.getElementById("att");
+  if (!a || !t || guastoMostrato) return;
+  guastoMostrato = true;
+  t.textContent = "Mi sono fermato. Tocca lo schermo per ripartire. (motivo tecnico: " + motivo + ")";
+  t.style.padding = "0 22px"; t.style.textAlign = "center"; t.style.lineHeight = "1.4";
+  a.style.cursor = "pointer"; a.addEventListener("click", () => location.reload());
+}
+addEventListener("error", e => mostraGuasto(String(e.message || "errore").slice(0, 140)));
+addEventListener("unhandledrejection", e => mostraGuasto(String((e.reason && e.reason.message) || e.reason || "errore").slice(0, 140)));
+setInterval(() => {
+  if (!document.getElementById("attesa")) return;
+  if (document.visibilityState !== "visible") { passoAttesa = Date.now(); return; }
+  if (Date.now() - passoAttesa > 20000) mostraGuasto("nessun passo avanti da 20 secondi, " + (document.getElementById("att") || {}).textContent);
+}, 2000);
 // segno: a ogni pagina si salva in localStorage e in IndexedDB. IndexedDB scrive subito su disco,
 // così il segno resta anche se il telefono chiude l'app di colpo; alla riapertura vale il più recente dei due.
 const CHIAVE_SEGNO = "co-pos";
@@ -249,7 +266,7 @@ async function impagina(){
       if (b.tipo === "p") piazza(b.testo, j === 0 ? "primo" : "", id, j === 0);
       else b.righe.forEach((r, k) => piazza(r, "lettera" + (k === 0 ? " prima" : "") + (k === b.righe.length - 1 ? " ultima" : ""), id, false));
     });
-    att.textContent = "Sto preparando le pagine… " + Math.round(100 * (ci + 1) / DATI.capitoli.length) + "%";
+    att.textContent = "Sto preparando le pagine… " + Math.round(100 * (ci + 1) / DATI.capitoli.length) + "%"; passoAttesa = Date.now();
     await new Promise(r => setTimeout(r, 0));
   }
   window.__tImp = performance.now() - window.__t0;
