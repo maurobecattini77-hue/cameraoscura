@@ -94,6 +94,55 @@ const COP = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAUEBAQEAwUE
   a.querySelectorAll("img").forEach(im => { im.src = COP; }); })();
 function leggi(k, d){ try { const v = localStorage.getItem(k); return v === null ? d : v; } catch(e){ return d; } }
 function scrivi(k, v){ try { localStorage.setItem(k, v); } catch(e){} }
+// segno: a ogni pagina si salva in localStorage e in IndexedDB. IndexedDB scrive subito su disco,
+// così il segno resta anche se il telefono chiude l'app di colpo; alla riapertura vale il più recente dei due.
+const CHIAVE_SEGNO = "co-pos";
+let dbSegno = null;
+const entro = (pr, ms, d) => Promise.race([pr, new Promise(ok => setTimeout(() => ok(d), ms))]);
+const apriDb = entro(new Promise(ok => {
+  try {
+    const r = indexedDB.open("libro-segno", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("segno");
+    r.onsuccess = () => { dbSegno = r.result; ok(dbSegno); };
+    r.onerror = () => ok(null);
+  } catch(e) { ok(null); }
+}), 3000, null);
+function segnoLocale(){
+  const v = leggi(CHIAVE_SEGNO, ""); if (!v) return null;
+  try { const s = JSON.parse(v); if (s && s.b) return s; } catch(e) {}
+  return { b: v, o: 0, t: 0 };            // segno del formato vecchio: solo il paragrafo
+}
+const SEGNO = apriDb.then(db => {
+  const loc = segnoLocale();
+  if (!db) return loc;
+  return entro(new Promise(ok => {
+    try {
+      const q = db.transaction("segno").objectStore("segno").get(CHIAVE_SEGNO);
+      q.onsuccess = () => { const s = q.result; ok(s && s.b && (!loc || (s.t || 0) >= (loc.t || 0)) ? s : loc); };
+      q.onerror = () => ok(loc);
+    } catch(e) { ok(loc); }
+  }), 2000, loc);
+});
+function salvaSegno(s){
+  scrivi(CHIAVE_SEGNO, JSON.stringify(s));
+  if (!dbSegno) return;
+  try { dbSegno.transaction("segno", "readwrite", { durability: "strict" }).objectStore("segno").put(s, CHIAVE_SEGNO); } catch(e) {
+    try { dbSegno.transaction("segno", "readwrite").objectStore("segno").put(s, CHIAVE_SEGNO); } catch(e2) {}
+  }
+}
+// pagina i: paragrafo con cui comincia e quante pagine prima cominciano con lo stesso paragrafo
+function segna(i){
+  const b = pagine[i] && pagine[i].dataset.b; if (!b) return;
+  let o = 0; while (i - o - 1 >= 0 && pagine[i - o - 1].dataset.b === b) o++;
+  salvaSegno({ b: b, o: o, t: Date.now() });
+}
+function paginaDelSegno(s){
+  if (!s || !s.b) return -1;
+  const k0 = pagine.findIndex(p => p.dataset.b === s.b); if (k0 < 0) return -1;
+  const k = k0 + (s.o || 0);
+  return pagine[k] && pagine[k].dataset.b === s.b ? k : k0;
+}
+try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {}); } catch(e) {}
 
 const vw = window.innerWidth, vh = window.innerHeight - 44;
 let W, H;
@@ -221,7 +270,7 @@ let flip;
 function aggiornaNumero(){
   const i = flip.getCurrentPageIndex();
   document.getElementById("pag").textContent = (i === 0 ? "Copertina" : "pag. " + (i + 1)) + " di " + pagine.length;
-  const b = pagine[i] && pagine[i].dataset.b; if (b) scrivi("co-pos", b);
+  segna(i);
   document.getElementById("bPrima").disabled = i <= 0;
   document.getElementById("bDopo").disabled = i + passo() > pagine.length - 1;
 }
@@ -237,7 +286,7 @@ function vai(d){
 async function caricaCaratteri(){
   try { await Promise.all([document.fonts.load('400 20px EBG'), document.fonts.load('italic 400 20px EBG'), document.fonts.load('600 20px EBG')]); await document.fonts.ready; } catch(e) {}
 }
-caricaCaratteri().then(impagina).then(() => {
+caricaCaratteri().then(impagina).then(() => SEGNO).then(segno => {
   const libro = document.getElementById("libro");
   pagine.forEach(p => libro.appendChild(p));
   misura.remove();
@@ -304,8 +353,8 @@ caricaCaratteri().then(impagina).then(() => {
     }
     indietroDito = false; stopOrig();
   };
-  const pos = leggi("co-pos", "");
-  if (pos) { const k = pagine.findIndex(p => p.dataset.b === pos); if (k > 0) flip.turnToPage(k); }
+  const kSegno = paginaDelSegno(segno);
+  if (kSegno > 0) flip.turnToPage(kSegno);
   flip.on("flip", aggiornaNumero);
   aggiornaNumero();
   document.getElementById("attesa").remove();
@@ -335,6 +384,9 @@ document.getElementById("bMeno").onclick = () => cambiaScala(1 / 1.1);
 document.getElementById("bPiu").onclick = () => cambiaScala(1.1);
 document.getElementById("bPrima").onclick = () => vai(-1);
 document.getElementById("bDopo").onclick = () => vai(1);
+const segnaOra = () => { if (flip) segna(flip.getCurrentPageIndex()); };
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") segnaOra(); });
+addEventListener("pagehide", segnaOra);
 let tR; addEventListener("resize", () => { clearTimeout(tR); tR = setTimeout(() => { if (Math.abs(innerWidth - vw) > 60 || Math.abs(innerHeight - 44 - vh) > 120) location.reload(); }, 400); });
 </script>
 <script>if ("serviceWorker" in navigator) addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(() => {}));</script>
